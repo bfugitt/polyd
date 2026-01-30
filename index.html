@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Poly D Sequencer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { height: 100vh; overflow: hidden; background: #1a0f0a; }
+        .poly-gradient { background: linear-gradient(135deg, #7c2d12 0%, #431407 100%); }
+        .step-btn { height: 100%; border-radius: 4px; transition: all 0.1s; }
+        .step-active { background-color: #f97316 !important; box-shadow: 0 0 15px #ea580c; border-color: transparent; }
+        .current-step { outline: 2px solid white; outline-offset: 1px; z-index: 10; }
+        .grid-container { display: grid; grid-template-columns: 100px repeat(16, minmax(0, 1fr)); flex-grow: 1; gap: 4px; padding: 8px; overflow: hidden; }
+        input[type=range].poly-slider { height: 4px; -webkit-appearance: none; background: #2d1606; border-radius: 2px; width: 100%; }
+        input[type=range].poly-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; background: #f97316; border-radius: 50%; border: 2px solid white; cursor: pointer; }
+    </style>
+</head>
+<body class="flex flex-col text-orange-100 font-sans">
+
+    <!-- Header -->
+    <div class="poly-gradient p-3 border-b-2 border-amber-900 flex justify-between items-center shrink-0">
+        <div>
+            <h1 class="text-sm font-black tracking-widest uppercase">Poly D <span class="text-orange-500 italic">Analog Hub</span></h1>
+            <p class="text-[7px] uppercase tracking-[0.2em] text-orange-300 font-bold">4th Grade Vintage Synth Lab</p>
+        </div>
+        <div id="midi-status" class="text-[8px] bg-black/40 px-3 py-1 rounded-full border border-orange-900 text-orange-500 font-mono">MIDI: Scanning...</div>
+    </div>
+
+    <div class="p-3 space-y-3 flex flex-col flex-grow overflow-hidden">
+        <!-- Controls Bar -->
+        <div class="flex items-center justify-between bg-stone-900 p-3 rounded-2xl border border-amber-900/30 shrink-0">
+            <div class="flex items-center gap-6">
+                <div class="flex flex-col gap-1 w-28">
+                    <label class="text-[8px] font-black text-orange-800 uppercase flex justify-between">Tempo <span id="tempo-val" class="text-orange-500">120</span></label>
+                    <input type="range" id="tempo-slider" min="40" max="240" value="120" class="poly-slider accent-orange-500">
+                </div>
+                <button id="play-btn" class="bg-orange-600 hover:bg-orange-500 text-white text-[10px] px-8 py-2 rounded-full font-black uppercase shadow-[0_3px_0_0_rgba(154,52,18,1)] active:shadow-none active:translate-y-1 transition-all">▶ Play Loop</button>
+            </div>
+            
+            <!-- Synth Controls -->
+            <div class="flex gap-4">
+                <div class="flex flex-col w-20">
+                    <label class="text-[7px] font-bold text-orange-700 uppercase">Cutoff</label>
+                    <input type="range" min="0" max="127" value="64" class="poly-slider" oninput="sendCC(74, this.value)">
+                </div>
+                <div class="flex flex-col w-20">
+                    <label class="text-[7px] font-bold text-orange-700 uppercase">Emphasis</label>
+                    <input type="range" min="0" max="127" value="20" class="poly-slider" oninput="sendCC(71, this.value)">
+                </div>
+                <div class="flex flex-col w-20">
+                    <label class="text-[7px] font-bold text-orange-700 uppercase">Attack</label>
+                    <input type="range" min="0" max="127" value="10" class="poly-slider" oninput="sendCC(73, this.value)">
+                </div>
+                <div class="flex flex-col w-20">
+                    <label class="text-[7px] font-bold text-orange-700 uppercase">Decay</label>
+                    <input type="range" min="0" max="127" value="40" class="poly-slider" oninput="sendCC(75, this.value)">
+                </div>
+            </div>
+        </div>
+
+        <!-- Sequencer Grid -->
+        <div id="sequencer-grid" class="grid-container bg-stone-950/50 rounded-2xl border border-amber-900/20">
+            <!-- Populated via JS -->
+        </div>
+    </div>
+    
+    <div class="bg-black/80 p-1 text-center shrink-0">
+        <p id="midi-log" class="text-[8px] font-mono text-stone-600 uppercase tracking-widest">Connect via USB MIDI Channel 1</p>
+    </div>
+
+    <script>
+        let midiOut = null, isPlaying = false, currentStep = 0, tempo = 120, timerId = null;
+        const NOTES = [{n:'C5',m:72},{n:'A4',m:69},{n:'G4',m:67},{n:'E4',m:64},{n:'D4',m:62},{n:'C4',m:60},{n:'A3',m:57},{n:'G3',m:55},{n:'E3',m:52},{n:'D3',m:50},{n:'C3',m:48}];
+        const STEPS = 16, gridState = Array.from({length:NOTES.length},()=>Array(STEPS).fill(0));
+
+        if (navigator.requestMIDIAccess) {
+            navigator.requestMIDIAccess().then(access => {
+                const update = () => {
+                    const outputs = Array.from(access.outputs.values());
+                    midiOut = outputs.find(o => o.name.toLowerCase().includes('poly') || o.name.toLowerCase().includes('midi')) || outputs[0] || null;
+                    const status = document.getElementById('midi-status');
+                    status.innerText = midiOut ? `ON: ${midiOut.name}` : "OFF";
+                    status.style.color = midiOut ? "#f97316" : "#78350f";
+                };
+                access.onstatechange = update;
+                update();
+            });
+        }
+
+        function sendMidiNote(m) { if(midiOut){ midiOut.send([0x90,m,100]); setTimeout(()=>midiOut.send([0x80,m,0]),150); } }
+        function sendCC(c,v) { if(midiOut) midiOut.send([0xB0,c,v]); }
+
+        const grid = document.getElementById('sequencer-grid');
+        NOTES.forEach((note,r)=>{
+            const l=document.createElement('div'); l.className="text-[10px] flex items-center justify-end pr-3 text-stone-600 font-bold border-r border-amber-900/10"; l.innerText=note.n; grid.appendChild(l);
+            for(let c=0;c<STEPS;c++){
+                const b=document.createElement('button'); b.className=`step-btn ${c%4===0?'bg-stone-800':'bg-stone-900'} border border-stone-950`; b.id=`n-${r}-${c}`;
+                b.onclick=()=>{gridState[r][c]=!gridState[r][c]; b.classList.toggle('step-active'); if(gridState[r][c]) sendMidiNote(note.m);}; grid.appendChild(b);
+            }
+        });
+
+        function play() {
+            document.querySelectorAll('.step-btn').forEach(b=>b.classList.remove('current-step'));
+            NOTES.forEach((n,r)=>{ const b=document.getElementById(`n-${r}-${currentStep}`); b.classList.add('current-step'); if(gridState[r][currentStep]) sendMidiNote(n.m);});
+            currentStep=(currentStep+1)%STEPS; timerId=setTimeout(play,(60000/tempo)/4);
+        }
+
+        document.getElementById('play-btn').onclick=(e)=>{ isPlaying=!isPlaying; if(isPlaying){e.target.innerText="■ Stop"; currentStep=0; play();}else{e.target.innerText="▶ Play Loop"; clearTimeout(timerId);}};
+        document.getElementById('tempo-slider').oninput=(e)=>{tempo=e.target.value; document.getElementById('tempo-val').innerText=tempo;};
+    </script>
+</body>
+</html>
